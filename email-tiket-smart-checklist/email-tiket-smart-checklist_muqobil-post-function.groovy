@@ -11,11 +11,9 @@ import com.atlassian.jira.component.ComponentAccessor
 // ---------- SOZLAMALAR: o'zingiznikiga almashtiring ----------
 def PROJECT_KEY        = "HELP"   // pochtadan tiket ochiladigan loyiha kaliti
 def CHECKLIST_FIELD    = "Checklists"  // Smart Checklist ilovasi o'zi yaratgan maydon nomi
-def SCHEMA_ID          = 1        // Assets object schema ID raqami
-def ITEMS_AQL          = 'objectType = "Checklist Item" AND "Active" = true'
-def ATTR_SEQUENCE      = "Sequence"    // Integer: tartib raqami
-def ATTR_MANDATORY     = "Mandatory"   // Boolean: majburiy band
-def HEADER             = ""            // ixtiyoriy sarlavha, masalan "Tekshiruv"
+def SCHEMA_KEY         = "KEY"  // Assets obyekt kalitining bosh qismi
+def ITEMS_AQL          = 'objectType = "Information System"'   // ichki turlar bilan: objectType IN objectTypeAndChildren("Information System")
+def HEADER             = ""            // ixtiyoriy sarlavha, masalan "Axborot tizimlari"
 def RUN_AS_USER        = ""            // ixtiyoriy: Assets'ni o'qiy oladigan xizmat hisobi (username)
 def DEBUG              = false         // Test'da true: natija logga yoziladi
 // --------------------------------------------------------------
@@ -49,49 +47,30 @@ try {
         auth.setLoggedInUser(serviceUser)
     }
 
-    def facade = { String name ->
-        def type = ComponentAccessor.getPluginAccessor().getClassLoader().findClass(
-            "com.riadalabs.jira.plugins.insight.channel.external.api.facade." + name)
-        ComponentAccessor.getOSGiComponentInstanceOfType(type)
-    }
-    def iqlFacade = facade("IQLFacade")
-    def objectFacade = facade("ObjectFacade")
-    def attributeFacade = facade("ObjectTypeAttributeFacade")
+    def iqlFacadeClass = ComponentAccessor.getPluginAccessor().getClassLoader().findClass(
+        "com.riadalabs.jira.plugins.insight.channel.external.api.facade.IQLFacade")
+    def iqlFacade = ComponentAccessor.getOSGiComponentInstanceOfType(iqlFacadeClass)
 
-    // Yangi versiyalarda findObjects, eskilarida findObjectsByIQLAndSchema
+    // Yangi versiyalarda findObjects, eskilarida findObjectsByIQL
     def objects
     try {
-        objects = iqlFacade.findObjects(SCHEMA_ID, ITEMS_AQL)
+        objects = iqlFacade.findObjects(ITEMS_AQL)
     } catch (MissingMethodException ignored) {
-        objects = iqlFacade.findObjectsByIQLAndSchema(SCHEMA_ID, ITEMS_AQL)
+        objects = iqlFacade.findObjectsByIQL(ITEMS_AQL)
     }
 
-    def attributeNames = [:]
-    def items = objects.collect { object ->
-        def values = [:]
-        objectFacade.findObjectAttributeBeans(object.getId()).each { attribute ->
-            def typeId = attribute.getObjectTypeAttributeId()
-            if (!attributeNames.containsKey(typeId)) {
-                attributeNames[typeId] = attributeFacade.loadObjectTypeAttributeBean(typeId).getName()
-            }
-            def beans = attribute.getObjectAttributeValueBeans()
-            values[attributeNames[typeId]] = beans ? beans[0].getValue() : null
-        }
-        def sequence = values[ATTR_SEQUENCE]?.toString()
-        [
-            // Qator uzilishi yangi band ochib yuboradi, [ ] esa status deb o'qiladi
-            text     : object.getName().replaceAll(/\s+/, " ").trim().replace("[", "\\[").replace("]", "\\]"),
-            sequence : sequence?.isInteger() ? sequence.toInteger() : Integer.MAX_VALUE,
-            mandatory: values[ATTR_MANDATORY]?.toString() == "true"
-        ]
-    }.sort { a, b -> a.sequence <=> b.sequence ?: a.text <=> b.text }
+    // Boshqa schema'da shu nomli object type bo'lsa, uning obyektlari ro'yxatga aralashmasligi uchun kalit tekshiriladi.
+    // Qator uzilishi yangi band ochib yuboradi, [ ] esa status deb o'qiladi.
+    def items = objects.findAll { it.getObjectKey().startsWith(SCHEMA_KEY + "-") }
+        .collect { it.getName().replaceAll(/\s+/, " ").trim().replace("[", "\\[").replace("]", "\\]") }
+        .sort { it.toLowerCase() }
 
     if (!items) {
-        log.error("${TAG} Assets 0 ta band qaytardi (schema ${SCHEMA_ID}, AQL: ${ITEMS_AQL}, user: ${auth.getLoggedInUser()?.getName()})".toString())
+        log.error("${TAG} Assets 0 ta band qaytardi (schema ${SCHEMA_KEY}, AQL: ${ITEMS_AQL}, user: ${auth.getLoggedInUser()?.getName()})".toString())
         return true
     }
 
-    def lines = items.collect { (it.mandatory ? "-! " : "- ") + it.text }
+    def lines = items.collect { "- " + it }
     if (HEADER) {
         lines.add(0, "# " + HEADER)
     }
