@@ -1,5 +1,6 @@
 /*
- * Bitta xodim qatnashgan hamma zadachalar va har biridagi roli. ScriptRunner > Script Console.
+ * Xodimning ism-familiyasi yoki username'i orqali u qatnashgan hamma zadachalar va rollarini Excel'ga chiqarish.
+ * ScriptRunner > Script Console. EMPLOYEE qatoriga xodimni yozib, Run bosing.
  * Faqat o'qiydi: Jira'da hech narsani o'zgartirmaydi, serverga fayl yozmaydi, internetga chiqmaydi.
  * Natija: ekrandagi jadval va Excel (.xlsx) fayl havolasi.
  */
