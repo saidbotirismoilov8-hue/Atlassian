@@ -4,7 +4,7 @@
  * Faqat o'qiydi: Jira'da hech narsani o'zgartirmaydi, serverga fayl yozmaydi, internetga chiqmaydi.
  * Natija: ekrandagi jadval va Excel (.xlsx) fayl havolasi. Qatorlar 1000 tadan oshsa, bir nechta teng faylga
  * bo'linadi, har birining o'z havolasi bo'ladi, ekranda esa faqat birinchi 100 qator ko'rsatiladi.
- * Script Console'da havola bosilganda yuklanmasa, shu papkadagi _yuklab-olish-endpoint variantini ishlating.
+ * Script Console'da havola bosilganda yuklanmasa, shu papkadagi 3-excel-yuklab-olish-endpoint variantini ishlating.
  */
 import com.atlassian.jira.bc.issue.search.SearchService
 import com.atlassian.jira.bc.user.search.UserSearchParams
