@@ -2,7 +2,8 @@
  * Xodimning ism-familiyasi yoki username'i orqali u qatnashgan hamma zadachalar va rollarini Excel'ga chiqarish.
  * ScriptRunner > Script Console. EMPLOYEE qatoriga xodimni yozib, Run bosing.
  * Faqat o'qiydi: Jira'da hech narsani o'zgartirmaydi, serverga fayl yozmaydi, internetga chiqmaydi.
- * Natija: ekrandagi jadval va Excel (.xlsx) fayl havolasi.
+ * Natija: ekrandagi jadval va Excel (.xlsx) fayl havolasi. Qatorlar 1000 tadan oshsa, bir nechta teng faylga
+ * bo'linadi, har birining o'z havolasi bo'ladi, ekranda esa faqat birinchi 100 qator ko'rsatiladi.
  */
 import com.atlassian.jira.bc.issue.search.SearchService
 import com.atlassian.jira.bc.user.search.UserSearchParams
@@ -15,6 +16,8 @@ import java.util.zip.ZipOutputStream
 def EMPLOYEE  = "Familiya Ism"   // ism va familiya yoki aniq username
 def JQL_LIMIT = ""               // ixtiyoriy chegara, masalan: project = HELP AND created >= "2026-01-01"
 def PAGE_SIZE = 500
+def ROWS_PER_FILE = 1000         // bitta Excel fayldagi eng ko'p qator
+def PREVIEW_ROWS = 100           // natija bo'linganda ekranda ko'rinadigan qatorlar
 
 def html = { Object text ->
     String.valueOf(text == null ? "" : text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
@@ -173,30 +176,48 @@ def sheet = { List<List> data, List<Integer> widths, boolean table ->
 def relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 def packageNs = "http://schemas.openxmlformats.org/package/2006"
 def contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml"
-def files = [
-    "[Content_Types].xml": "<Types xmlns=\"${packageNs}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
-        "<Override PartName=\"/xl/workbook.xml\" ContentType=\"${contentType}.sheet.main+xml\"/>" +
-        [1, 2].collect { "<Override PartName=\"/xl/worksheets/sheet${it}.xml\" ContentType=\"${contentType}.worksheet+xml\"/>" }.join("") + "</Types>",
-    "_rels/.rels": "<Relationships xmlns=\"${packageNs}/relationships\"><Relationship Id=\"rId1\" Type=\"${relationships}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
-    "xl/workbook.xml": "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"${relationships}\"><sheets>" +
-        "<sheet name=\"Zadachalar\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"Xulosa\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>",
-    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"${packageNs}/relationships\">" +
-        [1, 2].collect { "<Relationship Id=\"rId${it}\" Type=\"${relationships}/worksheet\" Target=\"worksheets/sheet${it}.xml\"/>" }.join("") + "</Relationships>",
-    "xl/worksheets/sheet1.xml": sheet([header] + rows, [14, 50, 24, 18, 60, 18, 12, 12, 45], true),
-    "xl/worksheets/sheet2.xml": sheet(summaryRows, [42, 30, 80], false),
-]
-def bytes = new ByteArrayOutputStream()
-def zip = new ZipOutputStream(bytes)
-files.each { path, content ->
-    zip.putNextEntry(new ZipEntry(path.toString()))
-    zip.write(content.toString().getBytes("UTF-8"))
-    zip.closeEntry()
+def buildFile = { List<List> part, List<List> partSummary ->
+    def files = [
+        "[Content_Types].xml": "<Types xmlns=\"${packageNs}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+            "<Override PartName=\"/xl/workbook.xml\" ContentType=\"${contentType}.sheet.main+xml\"/>" +
+            [1, 2].collect { "<Override PartName=\"/xl/worksheets/sheet${it}.xml\" ContentType=\"${contentType}.worksheet+xml\"/>" }.join("") + "</Types>",
+        "_rels/.rels": "<Relationships xmlns=\"${packageNs}/relationships\"><Relationship Id=\"rId1\" Type=\"${relationships}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
+        "xl/workbook.xml": "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"${relationships}\"><sheets>" +
+            "<sheet name=\"Zadachalar\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"Xulosa\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>",
+        "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"${packageNs}/relationships\">" +
+            [1, 2].collect { "<Relationship Id=\"rId${it}\" Type=\"${relationships}/worksheet\" Target=\"worksheets/sheet${it}.xml\"/>" }.join("") + "</Relationships>",
+        "xl/worksheets/sheet1.xml": sheet([header] + part, [14, 50, 24, 18, 60, 18, 12, 12, 45], true),
+        "xl/worksheets/sheet2.xml": sheet(partSummary, [42, 30, 80], false),
+    ]
+    def bytes = new ByteArrayOutputStream()
+    def zip = new ZipOutputStream(bytes)
+    files.each { path, content ->
+        zip.putNextEntry(new ZipEntry(path.toString()))
+        zip.write(content.toString().getBytes("UTF-8"))
+        zip.closeEntry()
+    }
+    zip.close()
+    return bytes.toByteArray().encodeBase64().toString()
 }
-zip.close()
-def fileName = "xodim-${username.replaceAll(/[^A-Za-z0-9._-]/, '_')}-zadachalari.xlsx"
-def link = "data:${contentType}.sheet;base64,${bytes.toByteArray().encodeBase64()}"
 
-return "<p><b>${html(employee.getDisplayName())} (${html(username)})</b>: ${rows.size()} ta zadacha. " +
-    "<a download=\"${fileName}\" href=\"${link}\">Excel faylni yuklab olish</a></p>" +
+// 5. Qatorlar ko'p bo'lsa, teng qismlarga bo'linadi: 1271 ta qator = 636 + 635
+def fileCount = Math.max(1, (rows.size() + ROWS_PER_FILE - 1).intdiv(ROWS_PER_FILE))
+def baseName = "xodim-${username.replaceAll(/[^A-Za-z0-9._-]/, '_')}-zadachalari"
+def from = 0
+def links = (1..fileCount).collect { number ->
+    def size = rows.size().intdiv(fileCount) + (number <= rows.size() % fileCount ? 1 : 0)
+    def part = rows.subList(from, from + size)
+    def range = "${from + 1}-${from + size}-qatorlar"
+    from += size
+    def split = fileCount > 1
+    def partSummary = split ? summaryRows.take(2) + [["Shu fayl", "${number}/${fileCount}, ${range}".toString(), ""]] + summaryRows.drop(2) : summaryRows
+    def fileName = split ? "${baseName}-${number}.xlsx" : "${baseName}.xlsx"
+    def label = split ? "${number}-Excel faylni yuklab olish (${range})" : "Excel faylni yuklab olish"
+    "<p><a download=\"${fileName}\" href=\"data:${contentType}.sheet;base64,${buildFile(part, partSummary)}\">${label}</a></p>"
+}.join("")
+def visibleRows = fileCount > 1 ? rows.take(PREVIEW_ROWS) : rows
+
+return "<p><b>${html(employee.getDisplayName())} (${html(username)})</b>: ${rows.size()} ta zadacha.</p>" + links +
     (problems ? "<p><b>Diqqat, to'liq tekshirilmagan rollar:</b></p>" + htmlTable(["Rol", "Sabab"], problems) : "") +
-    htmlTable(["Rol", "Soni", "JQL"], summary) + "<br/>" + htmlTable(header, rows)
+    htmlTable(["Rol", "Soni", "JQL"], summary) + "<br/>" +
+    (fileCount > 1 ? "<p>Ekranda faqat birinchi ${visibleRows.size()} ta qator, hammasi Excel fayllarda.</p>" : "") + htmlTable(header, visibleRows)
